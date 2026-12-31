@@ -128,6 +128,9 @@ html[data-theme='light'] .hover\:text-amber-300:hover {
 html[data-theme='light'] .text-red-400 {
   color: #b91c1c;
 }
+html[data-theme='light'] .hover\:text-red-400:hover {
+  color: #b91c1c;
+}
 html[data-theme='light'] .text-cyan-300 {
   color: #0e7490;
 }

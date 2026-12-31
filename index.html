@@ -3,6 +3,23 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <script>
+      // 首帧前应用主题：玩家保存过偏好则用保存值，否则首次加载按系统深浅色决定
+      try {
+        var saved = localStorage.getItem('witness_theme');
+        var t;
+        if (saved === 'dark' || saved === 'light') {
+          t = saved;
+        } else if (window.matchMedia) {
+          t = matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark';
+        } else {
+          t = 'light';
+        }
+        document.documentElement.dataset.theme = t;
+      } catch (e) {
+        document.documentElement.dataset.theme = 'light';
+      }
+    </script>
     <title>第二届元见联会 - MetaWitCup2</title>
     <meta name="description" content="一个划线解谜游戏。" />
     <meta property="og:title" content="第二届元见联会 - MetaWitCup2" />

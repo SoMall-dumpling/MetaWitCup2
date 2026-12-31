@@ -1,56 +1,79 @@
-# MetaWitCup2 · 第二届元见联会
+# MetaWitCup2
 
-**MetaWitCup2** is a line-drawing puzzle game in the style of *The Witness*, built for the 2nd Meta Witness Cup (元见联会). Draw a continuous path from the start to the exit, satisfy every symbol on the board, and chase the maximum placement score.
+这是一个基于《见证者》*The Witness* 的饭制游戏，基于原游戏的四大规则，探索它们在一个特殊的元计分规则下的表现。
 
-**MetaWitCup2** 是一款《见证者》风格的划线解谜游戏，为第二届元见联会而作：从起点连到出口，让题板上的每个符号都得到满足，并追逐最高的放置得分。
+## 游玩
 
-## 🎮 直接游玩 / Play Now
+- 在线：https://somall-dumpling.github.io/MetaWitCup2/ · [English](https://somall-dumpling.github.io/MetaWitCup2/MetaWitCup2_en.html)
+- 单文件下载：[MetaWitCup2.html](MetaWitCup2.html)（中文默认）· [MetaWitCup2_en.html](MetaWitCup2_en.html)（英文默认）
+  下载后双击即玩，不需要服务器；游戏内设置随时可切换中英文。
 
-🌐 **在线游玩 / Play online**：**[somall-dumpling.github.io/MetaWitCup2](https://somall-dumpling.github.io/MetaWitCup2/)**（GitHub Pages，中英文两个版本任选）
+全游戏共 5 章 52 题，1~4 章分别探索元机制与见证者中某个符号的碰撞，5 章则是理解各个符号的运作逻辑后的进阶练习。满分为 675 分。
 
-| 版本 / Version | 单文件下载 / Download |
-| --- | --- |
-| 中文版（默认中文界面） | [MetaWitCup2.html](MetaWitCup2.html) |
-| English build (English UI by default) | [MetaWitCup2_en.html](MetaWitCup2_en.html) |
+## 编辑器
 
-Download a file and double-click to play — no server needed. 下载后双击即可游玩，无需服务器。In-game language can be switched at any time in Settings. 游戏内设置里随时可以切换中英文界面。
+右下角可切换解谜模式与编辑模式。编辑模式支持最大 8×8 题板，除四个基础符号之外还支持抗体、路径点。制作的关卡可以导出，或保存在本地反复游玩。
 
-## 🧩 玩法 / Gameplay
+## 设置与存档
 
-- **5 chapters, 52 preset puzzles**：Chapters 1–4 plus an extra E chapter. 五章共 52 道预设题：第一至第四章 + E 附加章。
-- **Symbols / 符号机制**：polyominoes 骨牌、stars 八角星配对、colored squares 彩色方块、triangles 三角形、dots 六边形点、cancellation (Y) 消除符号等。
-- **Scoring / 计分**：each puzzle has a placement score with baseline / target / max-score rules (计分下限 / 计分上限 / 最大分 + 满分奖励). The full-game maximum is **675**. 每题按放置得分计分（基准线、目标分、最大分与满分奖励），全部满分合计 675。
+设置里有语言、主题、音效、计时器（显示/隐藏与重置）；存档有 4 个本地存档槽，每个槽可导出、导入、删除。
 
-## 🛠️ 编辑器 / Puzzle Editor
+## 比赛结果
 
-Use the mode switch in the bottom-right corner of the screen（右下角的「做题模式 / 编辑模式」切换按钮）, or press **`Ctrl+E`**（macOS：`Cmd+E`）, to toggle the built-in puzzle workshop: build custom puzzles on a 1–8 grid, set symbols, starts/exits, scoring rules, import/export puzzle JSON or TypeScript literals, and share puzzles via link.
+比赛已结束。仅 02:00:00 内解出的题目计分；达到 675 后按剩余完整分钟每分 +10。
+最终排名：[比赛排名.md](比赛排名.md) · [比赛排名.xlsx](比赛排名.xlsx)
 
-在 1–8 网格上自制关卡、摆放符号、设置起点出口与计分规则、导入导出 JSON / TS 关卡数据、生成分享链接。
-
-## 🏆 比赛与排名 / Competition & Results
-
-The competition has ended. Scoring rules 计分规则：
-
-- Only puzzles solved within **02:00:00** count; each puzzle scores its in-game placement score. 仅 02:00:00 以内解出的题目计分，每题分 = 存档内置累计分增量（满分 675）。
-- Players reaching the full **675** earn a time bonus: +10 per full remaining minute, based on their last scored time before 02:00:00. 内置分达到 675 后按 02:00:00 前最后一次得分的时间，每剩余完整 1 分钟加 10 分。
-
-Final standings 最终排名：[比赛排名.md](比赛排名.md) · [比赛排名.xlsx](比赛排名.xlsx)（82 players 位选手，中文版 72 + 英文版 10）
-
-## 🚀 本地构建 / Build Locally
+## 构建
 
 ```bash
-npm install       # 安装依赖 / install dependencies
-npm run dev       # 本地开发（vite，端口 3000）/ dev server
-npm run package   # 构建并内联为单文件 HTML（vite build + inline）
-npm run score     # 扫描存档目录并重新生成比赛排名（md + xlsx）
+npm install
+npm run dev        # 本地开发（vite，端口 3000）
+npm run package    # 生成单文件 MetaWitCup2.html
+npm run sync-docs  # 同步单文件到 docs/（GitHub Pages 发布目录）
+npm run score      # 可选：从 MetaWitCup2Saves/ 重新生成比赛排名
 ```
 
-The single-file builds are produced at the repository root: `MetaWitCup2.html` (zh default) and `MetaWitCup2_en.html` (en default — flip the default language in `src/utils/i18n.ts` and the `<title>` in `index.html`, then run `npm run package`).
+英文版：把 `src/utils/i18n.ts` 的默认语言改为 `'en'`、`index.html` 的 `<title>` 改为 `MetaWitCup2`，`npm run package` 后把 `MetaWitCup2.html` 复制为 `MetaWitCup2_en.html`，改回后再打包一次。
 
-## 制作人员 / Credits
+制作人员见游戏内 设置 → 制作人员。License：[Apache-2.0](LICENSE)
 
-See the in-game Credits page（游戏内设置 → 制作人员）for the full list of directors, developers, puzzle designers, visual designers, and testers.
+---
 
-## License
+## English
 
-[Apache-2.0](LICENSE)（源码文件头部均标注 SPDX-License-Identifier: Apache-2.0）
+A fan-made game based on *The Witness*. Built on the original game's four core rules, it explores how they behave under a special meta-scoring rule.
+
+### Play
+
+- Online: https://somall-dumpling.github.io/MetaWitCup2/MetaWitCup2_en.html · [中文](https://somall-dumpling.github.io/MetaWitCup2/)
+- Single-file download: [MetaWitCup2_en.html](MetaWitCup2_en.html) (English default) · [MetaWitCup2.html](MetaWitCup2.html) (Chinese default)
+  Double-click to play — no server needed; the language can be switched anytime in Settings.
+
+52 puzzles across 5 chapters. Chapters 1–4 each explore the interaction between the meta mechanic and one of the Witness symbols; chapter 5 is advanced practice once you understand how every symbol works. Maximum score: 675.
+
+### Editor
+
+Switch between Solve Mode and Edit Mode in the bottom-right corner. The editor supports boards up to 8×8 and, besides the four base symbols, also supports cancellation and path dots. Puzzles you make can be exported, or saved locally to play again and again.
+
+### Settings & Saves
+
+Settings include language, theme, sound, and the timer (show/hide, reset); there are 4 local save slots, each of which can be exported, imported, or deleted.
+
+### Competition Results
+
+The competition has ended. Only puzzles solved within 02:00:00 count; after reaching 675, each full remaining minute adds +10.
+Final standings: [比赛排名.md](比赛排名.md) · [比赛排名.xlsx](比赛排名.xlsx)
+
+### Build
+
+```bash
+npm install
+npm run dev        # local dev server (vite, port 3000)
+npm run package    # build the single-file MetaWitCup2.html
+npm run sync-docs  # copy the single files into docs/ (GitHub Pages)
+npm run score      # optional: regenerate standings from MetaWitCup2Saves/
+```
+
+English build: change the default language in `src/utils/i18n.ts` to `'en'` and the `<title>` in `index.html` to `MetaWitCup2`, run `npm run package`, copy `MetaWitCup2.html` to `MetaWitCup2_en.html`, then revert and package once more.
+
+Credits are in-game under Settings → Credits. License: [Apache-2.0](LICENSE)

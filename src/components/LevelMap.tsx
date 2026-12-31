@@ -6,7 +6,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Settings } from 'lucide-react';
 import { PuzzleDefinition, Point, edgeKey } from '../types/puzzle';
-import { PuzzleSymbol, HexagonDot } from './PuzzleSymbol';
+import { PuzzleSymbol, HexagonDot, COLOR_MAP } from './PuzzleSymbol';
 import { getPuzzleMaxFinalScore, directionsToPath } from '../utils/storage';
 import { t, useLang } from '../utils/i18n';
 import { useTheme, getBoardPalette } from '../utils/theme';
@@ -326,7 +326,7 @@ const BoardThumbnail: React.FC<{ puzzle: PuzzleDefinition; path: Point[] }> = ({
             cx={(a.x + b.x) / 2}
             cy={(a.y + b.y) / 2}
             radius={7}
-            color={col === 'cyan' ? '#06b6d4' : col === 'yellow' ? '#eab308' : '#0f172a'}
+            color={COLOR_MAP[col]?.fill ?? '#0f172a'}
           />
         );
       })}
@@ -339,7 +339,7 @@ const BoardThumbnail: React.FC<{ puzzle: PuzzleDefinition; path: Point[] }> = ({
             cx={p.x}
             cy={p.y}
             radius={7}
-            color={col === 'cyan' ? '#06b6d4' : col === 'yellow' ? '#eab308' : '#0f172a'}
+            color={COLOR_MAP[col]?.fill ?? '#0f172a'}
           />
         );
       })}

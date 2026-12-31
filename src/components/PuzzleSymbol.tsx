@@ -23,6 +23,7 @@ export const COLOR_MAP: Record<ColorType, { fill: string; stroke?: string }> = {
   cyan: { fill: '#06b6d4' },
   green: { fill: '#22c55e' },
   yellow: { fill: '#eab308' },
+  blue: { fill: '#1e40af' },
 };
 
 export const PuzzleSymbol: React.FC<PuzzleSymbolProps> = ({
@@ -39,8 +40,6 @@ export const PuzzleSymbol: React.FC<PuzzleSymbolProps> = ({
     symbol.color === 'white' && theme === 'light'
       ? { fill: '#f8fafc', stroke: '#64748b' }
       : COLOR_MAP[symbol.color || 'black'] || COLOR_MAP.black;
-  // 亮色主题：消除符号（抗体）原白色三叉在浅色题板上不可见，改深色
-  const eraserColor = theme === 'light' ? '#0f172a' : '#f8fafc';
   const shakeClass = `pointer-events-none`;
 
   // 报错闪烁：动画在「原色 ↔ 红」之间交替（原色经 CSS 变量注入），
@@ -111,7 +110,10 @@ export const PuzzleSymbol: React.FC<PuzzleSymbolProps> = ({
       const count = symbol.count || 1;
       const triH = size * 0.18;
       const triW = size * 0.2;
-      const fillColor = isInvalid ? '#ef4444' : '#f97316';
+      // 颜色可配（默认橙色）
+      const triDef = COLOR_MAP[symbol.color || 'orange'] ?? COLOR_MAP.orange;
+      const triStroke = triDef.stroke ?? triDef.fill;
+      const fillColor = isInvalid ? '#ef4444' : triDef.fill;
 
       const renderSingleTriangle = (x: number, y: number, key: string) => {
         const p1 = `${x},${y - triH / 2}`;
@@ -122,11 +124,11 @@ export const PuzzleSymbol: React.FC<PuzzleSymbolProps> = ({
             key={key}
             points={`${p1} ${p2} ${p3}`}
             fill={fillColor}
-            stroke={isInvalid ? '#ef4444' : '#ea580c'}
+            stroke={isInvalid ? '#ef4444' : triStroke}
             strokeWidth={1}
             strokeLinejoin="round"
             className={flashClass}
-            style={flashVars('#f97316', '#ea580c')}
+            style={flashVars(triDef.fill, triStroke)}
           />
         );
       };
@@ -193,16 +195,11 @@ export const PuzzleSymbol: React.FC<PuzzleSymbolProps> = ({
       const isNeg = !!symbol.negative;
       // 所有骨牌每格略小（90%），相邻格边界分离更清晰
       const drawSize = blockSize * 0.9;
-      const polyFill = isInvalid
-        ? '#ef4444'
-        : isNeg
-        ? 'none' // 蓝色镂空骨牌：无填充
-        : '#eab308';
-      const polyStroke = isInvalid
-        ? '#ef4444'
-        : isNeg
-        ? '#1e40af' // 蓝色镂空（减法）骨牌：深蓝色边界
-        : '#ca8a04';
+      // 颜色可配（默认黄色）；空心（negative）骨牌同样用所选颜色描边、无填充
+      const polyDef = COLOR_MAP[symbol.color || 'yellow'] ?? COLOR_MAP.yellow;
+      const polyStrokeNorm = polyDef.stroke ?? polyDef.fill;
+      const polyFill = isInvalid ? '#ef4444' : isNeg ? 'none' : polyDef.fill;
+      const polyStroke = isInvalid ? '#ef4444' : polyStrokeNorm;
 
       return (
         <g
@@ -226,10 +223,7 @@ export const PuzzleSymbol: React.FC<PuzzleSymbolProps> = ({
                   stroke={polyStroke}
                   strokeWidth={isNeg ? 2 : 1}
                   className={flashClass}
-                  style={flashVars(
-                    isNeg ? 'none' : '#eab308',
-                    isNeg ? '#1e40af' : '#ca8a04'
-                  )}
+                  style={flashVars(isNeg ? 'none' : polyDef.fill, polyStrokeNorm)}
                 />
               );
             })
@@ -240,10 +234,13 @@ export const PuzzleSymbol: React.FC<PuzzleSymbolProps> = ({
 
     case 'eraser': {
       // 3-prong Witness Y-cancellation symbol（抗体）：三个尖角长方形组成
-      // （不用圆头线段），整体下移 2px 校正视觉中心
+      // （不用圆头线段），整体下移 2px 校正视觉中心。
+      // 颜色可配（默认白色），无描边
       const armW = size * 0.08;
       const armLen = size * 0.2;
       const angles = [-Math.PI / 2, Math.PI / 6, (5 * Math.PI) / 6];
+      const eColor: ColorType = symbol.color || 'white';
+      const eDef = COLOR_MAP[eColor] ?? COLOR_MAP.white;
       return (
         <g className={shakeClass} transform={`translate(0, ${size * 0.025})`}>
           {angles.map((a, i) => (
@@ -253,9 +250,9 @@ export const PuzzleSymbol: React.FC<PuzzleSymbolProps> = ({
                 y={cy - armLen}
                 width={armW}
                 height={armLen}
-                fill={isInvalid ? '#ef4444' : eraserColor}
+                fill={isInvalid ? '#ef4444' : eDef.fill}
                 className={flashClass}
-                style={flashVars(eraserColor)}
+                style={flashVars(eDef.fill)}
               />
             </g>
           ))}

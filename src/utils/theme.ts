@@ -9,17 +9,32 @@ export type Theme = 'dark' | 'light';
 
 const THEME_KEY = 'witness_theme';
 
-let current: Theme = 'dark';
+// 系统当前是否为亮色（无法检测时按亮色）
+function systemTheme(): Theme {
+  try {
+    if (typeof window !== 'undefined' && typeof window.matchMedia === 'function') {
+      return window.matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark';
+    }
+  } catch {
+    /* ignore */
+  }
+  return 'light';
+}
+
+// 首次加载的默认主题：玩家显式保存过偏好则用保存值，否则按系统深浅色决定
+// （旧版残留的 'system' 值不再识别，按未保存处理）
+let current: Theme = systemTheme();
 try {
-  if (typeof window !== 'undefined' && localStorage.getItem(THEME_KEY) === 'light') {
-    current = 'light';
+  if (typeof window !== 'undefined') {
+    const saved = localStorage.getItem(THEME_KEY);
+    if (saved === 'dark' || saved === 'light') current = saved;
   }
 } catch {
   /* ignore */
 }
 
 try {
-  // 首帧渲染前就把主题挂到 <html data-theme>，避免亮色主题闪黑
+  // 首帧渲染前就把主题挂到 <html data-theme>，避免主题闪屏
   if (typeof document !== 'undefined') {
     document.documentElement.dataset.theme = current;
   }
@@ -28,10 +43,6 @@ try {
 }
 
 const listeners = new Set<() => void>();
-
-export function getTheme(): Theme {
-  return current;
-}
 
 export function setTheme(theme: Theme): void {
   if (current === theme) return;

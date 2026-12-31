@@ -9,21 +9,37 @@ import {
   PuzzleDefinition,
   ValidationResult,
   PlacementScoreResult,
-  OutsideSymbol,
   OutsideGroup,
   ColorType,
-  SymbolType,
+  CellSymbol,
+  ExitDirection,
   edgeKey,
   pointKey,
   getOutsideSymbolGroups,
 } from '../types/puzzle';
-import { PuzzleSymbol, HexagonDot } from './PuzzleSymbol';
+import { PuzzleSymbol, HexagonDot, COLOR_MAP } from './PuzzleSymbol';
 import { getSymmetricPath } from '../engine/validator';
 import { sound } from '../utils/audio';
 import { getPuzzleMaxFinalScore } from '../utils/storage';
 import { t, useLang } from '../utils/i18n';
 import { useTheme, getBoardPalette } from '../utils/theme';
-import { X, Plus, Trash2, Layers, Eye, ChevronLeft, ChevronRight } from 'lucide-react';
+import {
+  ToolConfig,
+  cellSymbolFromTool,
+  outsideSymbolFromTool,
+  isSymbolTool,
+  mirrorCell,
+  mirrorVertex,
+  mirrorExitDir,
+  defaultExitDir,
+  allowedExitDirs,
+  GRID_MIN,
+  GRID_MAX,
+  expandPuzzle,
+  shrinkPuzzle,
+} from '../utils/puzzleEdit';
+import { X, Plus, Minus, Trash2, Eye, ChevronLeft, ChevronRight } from 'lucide-react';
+import { NumberField } from './EditorFields';
 
 // 得分条的非线性映射（0~1，从下往上）：
 // 锚点：基准线 40%、目标分 80%、最大分 100%，各锚点之间分段线性插值
@@ -90,6 +106,30 @@ function offsetLeftInViewport(node: HTMLElement | null): number {
   return x;
 }
 
+// 判断两个格子符号是否完全一致（编辑时：同符号再点 = 擦除，不同符号 = 覆盖）
+function sameCellSymbol(a: CellSymbol, b: CellSymbol): boolean {
+  if (a.type !== b.type) return false;
+  switch (a.type) {
+    case 'square':
+    case 'star':
+      return (a.color ?? 'black') === (b.color ?? 'black');
+    case 'triangle':
+      return (a.count ?? 1) === (b.count ?? 1) && (a.color ?? 'orange') === (b.color ?? 'orange');
+    case 'polyomino':
+      return (
+        JSON.stringify(a.shape ?? [[true]]) === JSON.stringify(b.shape ?? [[true]]) &&
+        !!a.rotatable === !!b.rotatable &&
+        !!a.negative === !!b.negative &&
+        (a.color ?? 'yellow') === (b.color ?? 'yellow') &&
+        (a.blockRatio ?? 0.16) === (b.blockRatio ?? 0.16)
+      );
+    case 'eraser':
+      return (a.color ?? 'white') === (b.color ?? 'white');
+    default:
+      return true;
+  }
+}
+
 interface PuzzleCanvasProps {
   puzzle: PuzzleDefinition;
   isEditMode: boolean;
@@ -99,6 +139,7 @@ interface PuzzleCanvasProps {
   triangleCount: number;
   rotatablePoly: boolean;
   negativePoly: boolean;
+  blockRatio?: number; // 新放置骨牌的块大小比例（默认 0.16）
   onUpdatePuzzle: (updated: PuzzleDefinition) => void;
   activePath: Point[];
   setActivePath: React.Dispatch<React.SetStateAction<Point[]>>;
@@ -124,6 +165,7 @@ export const PuzzleCanvas: React.FC<PuzzleCanvasProps> = ({
   triangleCount,
   rotatablePoly,
   negativePoly,
+  blockRatio,
   onUpdatePuzzle,
   activePath,
   setActivePath,
@@ -289,68 +331,35 @@ export const PuzzleCanvas: React.FC<PuzzleCanvasProps> = ({
     }
   }, [groups, puzzle.width, puzzle.height]);
 
-  const createSymbolFromTool = useCallback(
-    (groupId?: string): OutsideSymbol => {
-      const baseId = `out-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
-      if (selectedTool === 'cancellation') {
-        return {
-          id: baseId,
-          groupId,
-          type: 'eraser',
-          color: 'white',
-        };
-      } else if (selectedTool === 'polyomino') {
-        return {
-          id: baseId,
-          groupId,
-          type: 'polyomino',
-          color: negativePoly ? 'cyan' : 'yellow',
-          shape: polyominoShape,
-          rotatable: rotatablePoly,
-          negative: negativePoly,
-        };
-      } else if (selectedTool === 'triangle') {
-        return {
-          id: baseId,
-          groupId,
-          type: 'triangle',
-          color: 'orange',
-          count: triangleCount,
-        };
-      } else if (selectedTool === 'star') {
-        return {
-          id: baseId,
-          groupId,
-          type: 'star',
-          color: selectedColor,
-        };
-      } else {
-        return {
-          id: baseId,
-          groupId,
-          type: 'square',
-          color: selectedColor,
-        };
-      }
-    },
-    [selectedTool, selectedColor, polyominoShape, rotatablePoly, negativePoly, triangleCount]
+  // 当前工具配置（符号工厂用）
+  const toolCfg: ToolConfig = useMemo(
+    () => ({
+      tool: selectedTool,
+      color: selectedColor,
+      triangleCount,
+      polyominoShape,
+      rotatablePoly,
+      negativePoly,
+      blockRatio,
+    }),
+    [selectedTool, selectedColor, triangleCount, polyominoShape, rotatablePoly, negativePoly, blockRatio]
   );
 
   const handleCreateGroup = useCallback(() => {
-    const newGid = `group-${Date.now()}`;
-    const newSym = createSymbolFromTool(newGid);
+    const newGid = `group-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+    const newSym = outsideSymbolFromTool(toolCfg, newGid);
+    if (!newSym) return; // 非符号工具不能创建符号组
     onUpdatePuzzle({
       ...puzzle,
       outsideSymbols: [...puzzle.outsideSymbols, newSym],
     });
     sound.playTick(1.2);
-  }, [puzzle, createSymbolFromTool, onUpdatePuzzle]);
+  }, [puzzle, toolCfg, onUpdatePuzzle]);
 
   const handleAddSymbolToGroup = useCallback(
     (groupId: string) => {
-      const group = groups.find((g) => g.id === groupId);
-      if (!group || group.symbols.length >= 3) return;
-      const newSym = createSymbolFromTool(groupId);
+      const newSym = outsideSymbolFromTool(toolCfg, groupId);
+      if (!newSym) return; // 非符号工具不能添加符号
       const updatedSymbols = puzzle.outsideSymbols.map((s) =>
         (s.groupId || s.id) === groupId ? { ...s, groupId } : s
       );
@@ -360,7 +369,7 @@ export const PuzzleCanvas: React.FC<PuzzleCanvasProps> = ({
       });
       sound.playTick(1.1);
     },
-    [groups, createSymbolFromTool, puzzle, onUpdatePuzzle]
+    [toolCfg, puzzle, onUpdatePuzzle]
   );
 
   const handleDeleteSymbol = useCallback(
@@ -437,30 +446,35 @@ export const PuzzleCanvas: React.FC<PuzzleCanvasProps> = ({
     [puzzle.height, puzzle.width, vertexCoords]
   );
 
-  // 点击格子切换该格的标记（做题笔记，不保存、切换题目即清除）
-  const handleToggleMark = useCallback(
-    (pt: { x: number; y: number }) => {
+  // —— 做题笔记：格子 / 边标记（不保存，切换题目即清除）。
+  // 单击切换单个标记；按住拖动则连续标记鼠标划过的所有格子 / 边：
+  // 按下时若起点项是「添加」，拖动经过的项全部添加；起点项是「取消」则全部取消
+  const markDragRef = useRef<{ kind: 'cell' | 'edge'; add: boolean } | null>(null);
+
+  const findCellKeyAt = useCallback(
+    (pt: { x: number; y: number }): string | null => {
       const c = Math.floor((pt.x - paddingX) / cellSize);
       const r = Math.floor((pt.y - paddingY) / cellSize);
-      if (r < 0 || r >= puzzle.height || c < 0 || c >= puzzle.width) return;
-      const key = `${r},${c}`;
-      const adding = !markedCells.has(key);
-      setMarkedCells((prev) => {
-        const next = new Set(prev);
-        if (adding) next.add(key);
-        else next.delete(key);
-        return next;
-      });
+      if (r < 0 || r >= puzzle.height || c < 0 || c >= puzzle.width) return null;
+      return `${r},${c}`;
     },
-    [markedCells, paddingX, paddingY, cellSize, puzzle.width, puzzle.height]
+    [paddingX, paddingY, cellSize, puzzle.width, puzzle.height]
   );
 
-  // 点击边切换该边的标记（做题笔记，不保存、切换题目即清除）。
-  // 命中判定：点击点距最近边线段 ≤ 网格线半宽 + 4px 容差即算点中该边；
-  // 返回是否命中（未命中则交回格子标记判定）
+  const applyCellMark = useCallback((key: string, add: boolean) => {
+    setMarkedCells((prev) => {
+      if (add ? prev.has(key) : !prev.has(key)) return prev;
+      const next = new Set(prev);
+      if (add) next.add(key);
+      else next.delete(key);
+      return next;
+    });
+  }, []);
+
+  // 边命中判定：点距最近边线段 ≤ 网格线半宽 + 4px 容差即算点中该边
   const markEdgeTolerance = lineWidth / 2 + 4;
-  const handleToggleEdgeMark = useCallback(
-    (pt: { x: number; y: number }): boolean => {
+  const findEdgeKeyAt = useCallback(
+    (pt: { x: number; y: number }): string | null => {
       let bestKey: string | null = null;
       let bestDist = Infinity;
       const consider = (p1: Point, p2: Point) => {
@@ -482,19 +496,46 @@ export const PuzzleCanvas: React.FC<PuzzleCanvasProps> = ({
           consider({ r, c }, { r: r + 1, c });
         }
       }
-      if (!bestKey || bestDist > markEdgeTolerance) return false;
-      const key = bestKey;
-      const adding = !markedEdges.has(key);
-      setMarkedEdges((prev) => {
-        const next = new Set(prev);
-        if (adding) next.add(key);
-        else next.delete(key);
-        return next;
-      });
-      return true;
+      return bestKey && bestDist <= markEdgeTolerance ? bestKey : null;
     },
-    [markedEdges, vertexCoords, puzzle.width, puzzle.height, markEdgeTolerance]
+    [vertexCoords, puzzle.width, puzzle.height, markEdgeTolerance]
   );
+
+  const applyEdgeMark = useCallback((key: string, add: boolean) => {
+    setMarkedEdges((prev) => {
+      if (add ? prev.has(key) : !prev.has(key)) return prev;
+      const next = new Set(prev);
+      if (add) next.add(key);
+      else next.delete(key);
+      return next;
+    });
+  }, []);
+
+  // 按住拖动期间：随指针移动连续添加 / 删除标记；松开鼠标结束
+  useEffect(() => {
+    const onUp = () => {
+      markDragRef.current = null;
+    };
+    const onMove = (e: MouseEvent) => {
+      const drag = markDragRef.current;
+      if (!drag || isDrawing || isEditMode) return;
+      const pt = getSvgPoint(e);
+      if (!pt) return;
+      if (drag.kind === 'edge') {
+        const k = findEdgeKeyAt(pt);
+        if (k) applyEdgeMark(k, drag.add);
+      } else {
+        const k = findCellKeyAt(pt);
+        if (k) applyCellMark(k, drag.add);
+      }
+    };
+    window.addEventListener('mousemove', onMove);
+    window.addEventListener('mouseup', onUp);
+    return () => {
+      window.removeEventListener('mousemove', onMove);
+      window.removeEventListener('mouseup', onUp);
+    };
+  }, [isDrawing, isEditMode, getSvgPoint, findEdgeKeyAt, findCellKeyAt, applyEdgeMark, applyCellMark]);
 
   // Clear drag head when active path is cleared externally or entering edit mode
   useEffect(() => {
@@ -546,9 +587,20 @@ export const PuzzleCanvas: React.FC<PuzzleCanvasProps> = ({
           setActivePath([point]);
           setDragHead(vertexCoords(point));
         } else {
-          // 未点中起点：先试点击边（切换边标记），未命中边再切换点击格子的标记（做笔记用）
-          if (!handleToggleEdgeMark(pt)) {
-            handleToggleMark(pt);
+          // 未点中起点：先试命中边标记，再试格子标记（做笔记）；
+          // 命中后记录拖动状态，按住划过可连续标记/取消
+          const edgeHit = findEdgeKeyAt(pt);
+          if (edgeHit) {
+            const add = !markedEdges.has(edgeHit);
+            applyEdgeMark(edgeHit, add);
+            markDragRef.current = { kind: 'edge', add };
+          } else {
+            const cellHit = findCellKeyAt(pt);
+            if (cellHit) {
+              const add = !markedCells.has(cellHit);
+              applyCellMark(cellHit, add);
+              markDragRef.current = { kind: 'cell', add };
+            }
           }
         }
       } else {
@@ -729,50 +781,51 @@ export const PuzzleCanvas: React.FC<PuzzleCanvasProps> = ({
     };
   }, [handlePointerMove]);
 
+  // —— 编辑操作的作用位置：主位置 + 对称镜像位置（去重） ——
+  const symPoints = useCallback(
+    (p: Point): Point[] => {
+      const m = mirrorVertex(p, puzzle.symmetry, puzzle.width, puzzle.height);
+      return m.r === p.r && m.c === p.c ? [p] : [p, m];
+    },
+    [puzzle.symmetry, puzzle.width, puzzle.height]
+  );
+
+  const symCells = useCallback(
+    (r: number, c: number): Point[] => {
+      const m = mirrorCell(r, c, puzzle.symmetry, puzzle.width, puzzle.height);
+      return m.r === r && m.c === c ? [{ r, c }] : [{ r, c }, m];
+    },
+    [puzzle.symmetry, puzzle.width, puzzle.height]
+  );
+
+  const symEdgeKeys = useCallback(
+    (p1: Point, p2: Point): string[] => {
+      const keys = [edgeKey(p1, p2)];
+      const m1 = mirrorVertex(p1, puzzle.symmetry, puzzle.width, puzzle.height);
+      const m2 = mirrorVertex(p2, puzzle.symmetry, puzzle.width, puzzle.height);
+      const mk = edgeKey(m1, m2);
+      if (!keys.includes(mk)) keys.push(mk);
+      return keys;
+    },
+    [puzzle.symmetry, puzzle.width, puzzle.height]
+  );
+
   // Editor click handlers
   const handleCellClick = (r: number, c: number) => {
     if (!isEditMode) return;
 
-    const key = `${r},${c}`;
+    const sym = cellSymbolFromTool(toolCfg);
+    if (!sym) return; // 非符号工具不在格子上生效
+
+    const cells = symCells(r, c);
     const updated = { ...puzzle, cellSymbols: { ...puzzle.cellSymbols } };
-
-    if (selectedTool === 'eraser') {
-      delete updated.cellSymbols[key];
-      onUpdatePuzzle(updated);
-      sound.playTick(0.8);
-      return;
-    }
-
-    if (selectedTool === 'square') {
-      updated.cellSymbols[key] = {
-        type: 'square',
-        color: selectedColor as any,
-      };
-    } else if (selectedTool === 'star') {
-      updated.cellSymbols[key] = {
-        type: 'star',
-        color: selectedColor as any,
-      };
-    } else if (selectedTool === 'triangle') {
-      updated.cellSymbols[key] = {
-        type: 'triangle',
-        count: triangleCount,
-        color: 'orange',
-      };
-    } else if (selectedTool === 'polyomino') {
-      updated.cellSymbols[key] = {
-        type: 'polyomino',
-        color: negativePoly ? 'cyan' : 'yellow',
-        shape: polyominoShape,
-        rotatable: rotatablePoly,
-        negative: negativePoly,
-      };
-    } else if (selectedTool === 'cancellation') {
-      updated.cellSymbols[key] = {
-        type: 'eraser',
-        color: 'white',
-      };
-    }
+    // 同符号再点 = 擦除；符号不同 = 直接覆盖
+    cells.forEach((q) => {
+      const k = `${q.r},${q.c}`;
+      const existing = updated.cellSymbols[k];
+      if (existing && sameCellSymbol(existing, sym)) delete updated.cellSymbols[k];
+      else updated.cellSymbols[k] = { ...sym };
+    });
 
     onUpdatePuzzle(updated);
     sound.playTick(1.2);
@@ -780,84 +833,114 @@ export const PuzzleCanvas: React.FC<PuzzleCanvasProps> = ({
 
   const handleVertexClick = (r: number, c: number) => {
     if (!isEditMode) return;
-    const pk = `${r},${c}`;
+    const pts = symPoints({ r, c });
     const updated = {
       ...puzzle,
       starts: [...puzzle.starts],
       ends: [...puzzle.ends],
       vertexDots: { ...puzzle.vertexDots },
     };
+    const setEnd = (q: Point, dir: ExitDirection) => {
+      const idx = updated.ends.findIndex((e) => e.r === q.r && e.c === q.c);
+      if (idx >= 0) updated.ends[idx] = { r: q.r, c: q.c, dir };
+      else updated.ends.push({ r: q.r, c: q.c, dir });
+    };
 
-    if (selectedTool === 'eraser') {
-      delete updated.vertexDots[pk];
+    if (selectedTool === 'start_end') {
+      const p = { r, c };
+      const isStart = updated.starts.some((s) => s.r === p.r && s.c === p.c);
+      const end = updated.ends.find((e) => e.r === p.r && e.c === p.c);
+      // 合法出口方向：只能朝题板外（角点 2 个 / 非角边缘点 1 个 / 内部点没有）
+      const allowed = allowedExitDirs(p.r, p.c, puzzle.width, puzzle.height);
+
+      if (isStart) {
+        if (allowed.length === 0) {
+          // 内部顶点放不了出口：再点一次移除起点
+          pts.forEach((q) => {
+            updated.starts = updated.starts.filter((s) => !(s.r === q.r && s.c === q.c));
+          });
+        } else {
+          // 起点 → 出口：初向按边缘位置猜（取合法方向）
+          updated.starts = updated.starts.filter((s) => !(s.r === p.r && s.c === p.c));
+          const prefer = defaultExitDir(p.r, p.c, puzzle.width, puzzle.height);
+          const dir = allowed.includes(prefer) ? prefer : allowed[0];
+          setEnd(p, dir);
+          pts.slice(1).forEach((q) => {
+            updated.starts = updated.starts.filter((s) => !(s.r === q.r && s.c === q.c));
+            setEnd(q, mirrorExitDir(dir, puzzle.symmetry));
+          });
+        }
+      } else if (end) {
+        if (allowed.length === 0) {
+          // 数据里出现的不合法出口（内部点）：点击直接移除
+          updated.ends = updated.ends.filter((e) => !(e.r === p.r && e.c === p.c));
+          pts.slice(1).forEach((q) => {
+            updated.ends = updated.ends.filter((e) => !(e.r === q.r && e.c === q.c));
+          });
+        } else {
+          // 出口 → 在合法方向间循环；轮完所有合法方向后下一次点击移除出口
+          const i = allowed.indexOf(end.dir);
+          if (i === allowed.length - 1) {
+            updated.ends = updated.ends.filter((e) => !(e.r === p.r && e.c === p.c));
+            pts.slice(1).forEach((q) => {
+              updated.ends = updated.ends.filter((e) => !(e.r === q.r && e.c === q.c));
+            });
+          } else {
+            const nd = i < 0 ? allowed[0] : allowed[i + 1];
+            setEnd(p, nd);
+            pts.slice(1).forEach((q) => setEnd(q, mirrorExitDir(nd, puzzle.symmetry)));
+          }
+        }
+      } else {
+        // 空顶点 → 起点（镜像点同步加起点）
+        pts.forEach((q) => {
+          const occupied =
+            updated.starts.some((s) => s.r === q.r && s.c === q.c) ||
+            updated.ends.some((e) => e.r === q.r && e.c === q.c);
+          if (!occupied) updated.starts.push({ r: q.r, c: q.c });
+        });
+      }
       onUpdatePuzzle(updated);
-      sound.playTick(0.8);
+      sound.playTick(1.1);
       return;
     }
 
-    if (selectedTool === 'start_end') {
-      // Cycle: Normal -> Start -> End -> Normal
-      const isStart = updated.starts.some((s) => s.r === r && s.c === c);
-      const isEnd = updated.ends.some((e) => e.r === r && e.c === c);
-
-      if (isStart) {
-        // Switch to End
-        updated.starts = updated.starts.filter((s) => !(s.r === r && s.c === c));
-        // Default exit direction based on perimeter
-        let dir: any = 'up';
-        if (r === 0) dir = 'up';
-        else if (r === puzzle.height) dir = 'down';
-        else if (c === 0) dir = 'left';
-        else if (c === puzzle.width) dir = 'right';
-        updated.ends.push({ r, c, dir });
-      } else if (isEnd) {
-        // Remove End
-        updated.ends = updated.ends.filter((e) => !(e.r === r && e.c === c));
-      } else {
-        // Add Start
-        updated.starts.push({ r, c });
-      }
-    } else if (selectedTool === 'dot') {
-      if (updated.vertexDots[pk]) {
-        delete updated.vertexDots[pk];
-      } else {
-        updated.vertexDots[pk] = (selectedColor as any) || 'black';
-      }
+    if (selectedTool === 'dot') {
+      // 同色再点 = 擦除；不同颜色 = 覆盖
+      pts.forEach((q) => {
+        const qk = `${q.r},${q.c}`;
+        if (updated.vertexDots[qk] === selectedColor) delete updated.vertexDots[qk];
+        else updated.vertexDots[qk] = selectedColor || 'black';
+      });
+      onUpdatePuzzle(updated);
+      sound.playTick(1.1);
     }
-
-    onUpdatePuzzle(updated);
-    sound.playTick(1.1);
+    // 其他工具在顶点上不生效
   };
 
   const handleEdgeClick = (p1: Point, p2: Point) => {
     if (!isEditMode) return;
-    const key = edgeKey(p1, p2);
+    const keys = symEdgeKeys(p1, p2);
     const updated = {
       ...puzzle,
       brokenEdges: [...puzzle.brokenEdges],
       edgeDots: { ...puzzle.edgeDots },
     };
 
-    if (selectedTool === 'eraser') {
-      delete updated.edgeDots[key];
-      updated.brokenEdges = updated.brokenEdges.filter((k) => k !== key);
-      onUpdatePuzzle(updated);
-      sound.playTick(0.8);
-      return;
-    }
-
     if (selectedTool === 'broken_edge') {
-      if (updated.brokenEdges.includes(key)) {
-        updated.brokenEdges = updated.brokenEdges.filter((k) => k !== key);
-      } else {
-        updated.brokenEdges.push(key);
-      }
+      const has = updated.brokenEdges.includes(keys[0]);
+      keys.forEach((k) => {
+        if (has) updated.brokenEdges = updated.brokenEdges.filter((x) => x !== k);
+        else if (!updated.brokenEdges.includes(k)) updated.brokenEdges.push(k);
+      });
     } else if (selectedTool === 'dot') {
-      if (updated.edgeDots[key]) {
-        delete updated.edgeDots[key];
-      } else {
-        updated.edgeDots[key] = (selectedColor as any) || 'black';
-      }
+      // 同色再点 = 擦除；不同颜色 = 覆盖
+      keys.forEach((k) => {
+        if (updated.edgeDots[k] === selectedColor) delete updated.edgeDots[k];
+        else updated.edgeDots[k] = selectedColor || 'black';
+      });
+    } else {
+      return; // 其他工具在边上不生效
     }
 
     onUpdatePuzzle(updated);
@@ -1106,7 +1189,27 @@ export const PuzzleCanvas: React.FC<PuzzleCanvasProps> = ({
       window.removeEventListener('resize', update);
       ro.disconnect();
     };
-  }, [puzzle.title, groups.length]);
+  }, [puzzle.title, groups.length, puzzle.outsideSymbols, isEditMode]);
+
+  // 题板四周的扩缩按钮（编辑模式）：− 在题板细线框内侧，+ 在细线框外侧
+  const renderResizeBtn = (
+    kind: 'plus' | 'minus',
+    side: 'top' | 'bottom' | 'left' | 'right',
+    title: string,
+    disabled: boolean,
+    posCls: string
+  ) => (
+    <button
+      onClick={() =>
+        onUpdatePuzzle(kind === 'plus' ? expandPuzzle(puzzle, side) : shrinkPuzzle(puzzle, side))
+      }
+      disabled={disabled}
+      title={title}
+      className={`${posCls} flex h-5 w-5 items-center justify-center rounded-full border border-slate-600 bg-slate-800/90 text-slate-300 shadow transition-colors hover:border-amber-400 hover:text-amber-300 disabled:cursor-not-allowed disabled:opacity-40`}
+    >
+      {kind === 'plus' ? <Plus className="h-3 w-3" /> : <Minus className="h-3 w-3" />}
+    </button>
+  );
 
   return (
     <div className="relative flex flex-col items-center justify-center p-4">
@@ -1147,14 +1250,18 @@ export const PuzzleCanvas: React.FC<PuzzleCanvasProps> = ({
             </filter>
           </defs>
 
-          {/* Background Board Plate */}
+          {/* Background Board Plate（panelColor 设为非默认值时覆盖底板底色；默认/未设置跟随主题） */}
           <rect
             x={paddingX - 48}
             y={paddingY - 48}
             width={gridWidth + 96}
             height={gridHeight + 96}
             rx={20}
-            fill={boardColors.bg}
+            fill={
+              puzzle.panelColor && puzzle.panelColor !== '#1e293b'
+                ? puzzle.panelColor
+                : boardColors.bg
+            }
             stroke={boardColors.bd}
             strokeWidth={4}
             filter="url(#panel-bevel)"
@@ -1249,10 +1356,11 @@ export const PuzzleCanvas: React.FC<PuzzleCanvasProps> = ({
               const c2 = vertexCoords(p2);
 
               if (isBroken) {
-                // Render with gap in the center
+                // 断路：两段中间断开的矩形线 + 覆盖整条边（含缺口）的透明点击热区，
+                // 点在缺口处也能复原；编辑模式下悬停高亮与 pointer 光标
                 const midX = (c1.x + c2.x) / 2;
                 return (
-                  <g key={key} onClick={() => handleEdgeClick(p1, p2)}>
+                  <g key={key} className="group" onClick={() => handleEdgeClick(p1, p2)}>
                     <line
                       x1={c1.x}
                       y1={c1.y}
@@ -1261,6 +1369,7 @@ export const PuzzleCanvas: React.FC<PuzzleCanvasProps> = ({
                       stroke={boardColors.grid}
                       strokeWidth={lineWidth}
                       strokeLinecap="butt"
+                      className={isEditMode ? 'group-hover:stroke-slate-700' : ''}
                     />
                     <line
                       x1={midX + gapHalf}
@@ -1270,6 +1379,16 @@ export const PuzzleCanvas: React.FC<PuzzleCanvasProps> = ({
                       stroke={boardColors.grid}
                       strokeWidth={lineWidth}
                       strokeLinecap="butt"
+                      className={isEditMode ? 'group-hover:stroke-slate-700' : ''}
+                    />
+                    <line
+                      x1={c1.x}
+                      y1={c1.y}
+                      x2={c2.x}
+                      y2={c2.y}
+                      stroke="transparent"
+                      strokeWidth={lineWidth}
+                      className={isEditMode ? 'cursor-pointer' : ''}
                     />
                   </g>
                 );
@@ -1305,7 +1424,7 @@ export const PuzzleCanvas: React.FC<PuzzleCanvasProps> = ({
               if (isBroken) {
                 const midY = (c1.y + c2.y) / 2;
                 return (
-                  <g key={key} onClick={() => handleEdgeClick(p1, p2)}>
+                  <g key={key} className="group" onClick={() => handleEdgeClick(p1, p2)}>
                     <line
                       x1={c1.x}
                       y1={c1.y}
@@ -1314,6 +1433,7 @@ export const PuzzleCanvas: React.FC<PuzzleCanvasProps> = ({
                       stroke={boardColors.grid}
                       strokeWidth={lineWidth}
                       strokeLinecap="butt"
+                      className={isEditMode ? 'group-hover:stroke-slate-700' : ''}
                     />
                     <line
                       x1={c1.x}
@@ -1323,6 +1443,16 @@ export const PuzzleCanvas: React.FC<PuzzleCanvasProps> = ({
                       stroke={boardColors.grid}
                       strokeWidth={lineWidth}
                       strokeLinecap="butt"
+                      className={isEditMode ? 'group-hover:stroke-slate-700' : ''}
+                    />
+                    <line
+                      x1={c1.x}
+                      y1={c1.y}
+                      x2={c2.x}
+                      y2={c2.y}
+                      stroke="transparent"
+                      strokeWidth={lineWidth}
+                      className={isEditMode ? 'cursor-pointer' : ''}
                     />
                   </g>
                 );
@@ -1343,32 +1473,6 @@ export const PuzzleCanvas: React.FC<PuzzleCanvasProps> = ({
                 />
               );
             })
-          )}
-
-          {/* 玩家边标记（做题笔记）：沿边的细线（宽度约为划线一半），颜色同格子标记；
-              渲染在网格线之上、划线路径之下——玩家绘制的路径会覆盖这个标记 */}
-          {!isEditMode && markedEdges.size > 0 && (
-            <g className="pointer-events-none">
-              {Array.from(markedEdges).map((key) => {
-                const [p1Key, p2Key] = key.split('-');
-                const [r1, c1] = p1Key.split(',').map(Number);
-                const [r2, c2] = p2Key.split(',').map(Number);
-                const a = vertexCoords({ r: r1, c: c1 });
-                const b = vertexCoords({ r: r2, c: c2 });
-                return (
-                  <line
-                    key={key}
-                    x1={a.x}
-                    y1={a.y}
-                    x2={b.x}
-                    y2={b.y}
-                    stroke={markColor}
-                    strokeWidth={lineWidth / 2}
-                    strokeLinecap="round"
-                  />
-                );
-              })}
-            </g>
           )}
 
           {/* 摆放方法示例：点眼睛后把该组的示例摆放画入题板，三角按钮切换方案。
@@ -1459,6 +1563,32 @@ export const PuzzleCanvas: React.FC<PuzzleCanvasProps> = ({
             );
           })}
 
+          {/* 玩家边标记（做题笔记）：沿边的细线（宽度约为划线一半），颜色同格子标记；
+              渲染在起点 / 终点之上、划线路径之下——盖住起终点，玩家绘制的路径仍盖住标记 */}
+          {!isEditMode && markedEdges.size > 0 && (
+            <g className="pointer-events-none">
+              {Array.from(markedEdges).map((key) => {
+                const [p1Key, p2Key] = key.split('-');
+                const [r1, c1] = p1Key.split(',').map(Number);
+                const [r2, c2] = p2Key.split(',').map(Number);
+                const a = vertexCoords({ r: r1, c: c1 });
+                const b = vertexCoords({ r: r2, c: c2 });
+                return (
+                  <line
+                    key={key}
+                    x1={a.x}
+                    y1={a.y}
+                    x2={b.x}
+                    y2={b.y}
+                    stroke={markColor}
+                    strokeWidth={lineWidth / 2}
+                    strokeLinecap="round"
+                  />
+                );
+              })}
+            </g>
+          )}
+
           {/* Hexagon Dots on Edges */}
           {Object.entries(puzzle.edgeDots).map(([key, col]) => {
             const [p1Key, p2Key] = key.split('-');
@@ -1476,7 +1606,7 @@ export const PuzzleCanvas: React.FC<PuzzleCanvasProps> = ({
                 cx={mx}
                 cy={my}
                 radius={7}
-                color={col === 'cyan' ? '#06b6d4' : col === 'yellow' ? '#eab308' : '#0f172a'}
+                color={COLOR_MAP[col]?.fill ?? '#0f172a'}
                 isInvalid={isInvalid}
               />
             );
@@ -1494,7 +1624,7 @@ export const PuzzleCanvas: React.FC<PuzzleCanvasProps> = ({
                 cx={coords.x}
                 cy={coords.y}
                 radius={7}
-                color={col === 'cyan' ? '#06b6d4' : col === 'yellow' ? '#eab308' : '#0f172a'}
+                color={COLOR_MAP[col]?.fill ?? '#0f172a'}
                 isInvalid={isInvalid}
               />
             );
@@ -1572,22 +1702,20 @@ export const PuzzleCanvas: React.FC<PuzzleCanvasProps> = ({
               );
             })()}
 
-          {/* Interactive Vertex Target for Editing */}
+          {/* Interactive Vertex Target for Editing（全透明点击热区：不显示任何圆点） */}
           {isEditMode &&
             Array.from({ length: puzzle.height + 1 }).map((_, r) =>
               Array.from({ length: puzzle.width + 1 }).map((_, c) => {
                 const coords = vertexCoords({ r, c });
-                const isStart = startKeys.has(`${r},${c}`);
-                const isEnd = endPointsMap.has(`${r},${c}`);
-
                 return (
                   <circle
                     key={`v-edit-${r}-${c}`}
                     cx={coords.x}
                     cy={coords.y}
                     r={14}
-                    fill={isStart ? '#22c55e' : isEnd ? '#f97316' : 'rgba(255,255,255,0.08)'}
-                    className="hover:fill-amber-400 cursor-pointer transition-colors"
+                    fill="none"
+                    pointerEvents="all"
+                    className="cursor-pointer"
                     onClick={() => handleVertexClick(r, c)}
                   />
                 );
@@ -1616,8 +1744,25 @@ export const PuzzleCanvas: React.FC<PuzzleCanvasProps> = ({
         </svg>
       </div>
 
-      {/* Score Bar (右侧非线性得分条：白柱 + 中心黑字 + 基准/目标/最大虚线标记)：绝对定位于题板右侧、与题板同高 */}
-      {!isEditMode && (
+      {/* 编辑模式：题板四周的 ± 按钮。+ 在题板外框细线外侧；− 紧贴细线内侧
+          （距题板外缘 2–22px，紧贴外框）。
+          左/右调宽、上/下调高；从上/左侧扩缩时既有内容坐标随之平移 */}
+      {isEditMode && (
+        <>
+          {renderResizeBtn('plus', 'top', `${t('edHeight')}+`, puzzle.height >= GRID_MAX, 'absolute bottom-full left-1/2 z-10 mb-1 -translate-x-1/2')}
+          {renderResizeBtn('plus', 'bottom', `${t('edHeight')}+`, puzzle.height >= GRID_MAX, 'absolute top-full left-1/2 z-10 mt-1 -translate-x-1/2')}
+          {renderResizeBtn('plus', 'left', `${t('edWidth')}+`, puzzle.width >= GRID_MAX, 'absolute right-full top-1/2 z-10 mr-0.5 -translate-y-1/2')}
+          {renderResizeBtn('plus', 'right', `${t('edWidth')}+`, puzzle.width >= GRID_MAX, 'absolute left-full top-1/2 z-10 ml-1 -translate-y-1/2')}
+          {renderResizeBtn('minus', 'top', `${t('edHeight')}−`, puzzle.height <= GRID_MIN, 'absolute left-1/2 top-[2px] z-10 -translate-x-1/2')}
+          {renderResizeBtn('minus', 'bottom', `${t('edHeight')}−`, puzzle.height <= GRID_MIN, 'absolute bottom-[2px] left-1/2 z-10 -translate-x-1/2')}
+          {renderResizeBtn('minus', 'left', `${t('edWidth')}−`, puzzle.width <= GRID_MIN, 'absolute left-[2px] top-1/2 z-10 -translate-y-1/2')}
+          {renderResizeBtn('minus', 'right', `${t('edWidth')}−`, puzzle.width <= GRID_MIN, 'absolute right-[2px] top-1/2 z-10 -translate-y-1/2')}
+        </>
+      )}
+
+      {/* Score Bar (右侧非线性得分条)：做题模式显示实时得分柱；编辑模式同位置显示可编辑的计分规则锚点。
+          绝对定位于题板右侧、与题板同高 */}
+      {!isEditMode ? (
         <div ref={scoreBarRef} className="absolute top-0 bottom-0 left-full ml-8 w-[184px]">
           <style>{`@keyframes pillarRise { from { transform: scaleY(0); } to { transform: scaleY(1); } } @keyframes scoreFade { from { opacity: 0; transform: translateY(calc(50% + 10px)); } to { opacity: 1; transform: translateY(50%); } }`}</style>
           {/* 轨道（长方形，仅背景） */}
@@ -1691,6 +1836,117 @@ export const PuzzleCanvas: React.FC<PuzzleCanvasProps> = ({
           </div>
 
         </div>
+      ) : (
+        /* 编辑模式得分条：与做题模式同宽同款。
+           「显示最高分」与「奖励+」放在分数条正上方（紧贴最大线的配套设置）；
+           三条锚线（计分下限 40% / 计分上限 80% / 最大 100%）上的数值改为输入框 */
+        <div ref={scoreBarRef} className="absolute top-0 bottom-0 left-full ml-[68px] w-[336px]">
+          {/* 轨道（撑满题板高度）：编辑模式行布局下五条横线的中心在 76px 处，轨道对齐到 76px */}
+          <div className="absolute inset-y-2 left-[52px] w-12 bg-slate-800/90 ring-1 ring-slate-600/60" />
+          {/* 三条锚线（左侧 208px 区域，与做题模式同宽） */}
+          <div className="absolute inset-y-2 -left-4 w-[208px]">
+              {/* 计分下限（40%） */}
+              <div
+                className="absolute left-0 right-0 flex items-center gap-1.5"
+                style={{ top: '60%', transform: 'translateY(-50%)' }}
+              >
+                <NumberField
+                  value={puzzle.baselineScore}
+                  placeholder={t('edNone')}
+                  title={t('edBaseline')}
+                  className="w-14 text-center text-base font-bold"
+                  onCommit={(v) => onUpdatePuzzle({ ...puzzle, baselineScore: v })}
+                />
+                <span className="flex flex-1 items-center gap-[3px]">
+                  {Array.from({ length: 5 }).map((_, i) => (
+                    <span key={i} className="h-0.5 flex-1 rounded-sm bg-cyan-400/70" />
+                  ))}
+                </span>
+                <span className="w-20 shrink-0 text-left text-lg font-semibold text-cyan-300">
+                  {t('threshold')}
+                </span>
+              </div>
+
+              {/* 计分上限（80%）：设置时清空最大分（互斥） */}
+              <div
+                className="absolute left-0 right-0 flex items-center gap-1.5"
+                style={{ top: '20%', transform: 'translateY(-50%)' }}
+              >
+                <NumberField
+                  value={puzzle.targetScore}
+                  placeholder={t('edNone')}
+                  title={t('edTarget')}
+                  className="w-14 text-center text-base font-bold"
+                  onCommit={(v) =>
+                    onUpdatePuzzle({
+                      ...puzzle,
+                      targetScore: v,
+                      maxScore: v != null ? undefined : puzzle.maxScore,
+                    })
+                  }
+                />
+                <span className="flex flex-1 items-center gap-[3px]">
+                  {Array.from({ length: 5 }).map((_, i) => (
+                    <span key={i} className="h-0.5 flex-1 rounded-sm bg-amber-400/70" />
+                  ))}
+                </span>
+                <span className="w-20 shrink-0 text-left text-lg font-semibold text-amber-300">
+                  {t('target')}
+                </span>
+              </div>
+
+              {/* 最大（100%） */}
+              <div
+                className="absolute left-0 right-0 flex items-center gap-1.5"
+                style={{ top: '0%', transform: 'translateY(-50%)' }}
+              >
+                <NumberField
+                  value={puzzle.maxScore}
+                  placeholder={t('edNone')}
+                  disabled={puzzle.targetScore != null}
+                  title={puzzle.targetScore != null ? t('edTargetMaxExclusive') : t('edMax')}
+                  className="w-14 text-center text-base font-bold"
+                  onCommit={(v) => onUpdatePuzzle({ ...puzzle, maxScore: v })}
+                />
+                <span className="flex flex-1 items-center gap-[3px]">
+                  {Array.from({ length: 5 }).map((_, i) => (
+                    <span key={i} className="h-0.5 flex-1 rounded-sm bg-red-400/70" />
+                  ))}
+                </span>
+                <span className="w-20 shrink-0 text-left text-lg font-semibold text-red-400">
+                  {t('max')}
+                </span>
+                {/* 「显示最大」与最大线同一水平线（挂在行尾右侧） */}
+                <label
+                  className="absolute left-full top-1/2 ml-1 flex w-max -translate-y-1/2 cursor-pointer items-center gap-1 whitespace-nowrap text-lg font-semibold text-red-400 select-none"
+                  title={t('edShowMax')}
+                >
+                  <input
+                    type="checkbox"
+                    checked={puzzle.showMaxScore === true}
+                    disabled={puzzle.maxScore == null}
+                    onChange={(e) => onUpdatePuzzle({ ...puzzle, showMaxScore: e.target.checked })}
+                    className="h-4 w-4 accent-amber-400 disabled:cursor-not-allowed"
+                  />
+                  {t('edShowMax')}
+                </label>
+              </div>
+          </div>
+
+          {/* 分数条右侧：满分奖励（与锚线标签同字号 text-lg，无背景面板） */}
+          <div className="absolute left-[200px] top-[30px] flex w-[136px]">
+            <div className="flex items-center gap-1.5 text-lg font-semibold text-red-400">
+              {t('bonusPrefix')}
+              <NumberField
+                value={puzzle.extraBonus}
+                placeholder={t('edNone')}
+                title={t('edBonus')}
+                className="w-14 text-center text-base font-bold"
+                onCommit={(v) => onUpdatePuzzle({ ...puzzle, extraBonus: v })}
+              />
+            </div>
+          </div>
+        </div>
       )}
 
       {/* Outside Symbol Groups (题板外符号组 - 解谜模式，位于题板左侧，每组一行) */}
@@ -1720,8 +1976,17 @@ export const PuzzleCanvas: React.FC<PuzzleCanvasProps> = ({
                     : 'border-slate-500/70 bg-slate-700/80'
                 }`}
               >
-                {/* 左侧（约 80%）：符号 */}
-                <div className="flex flex-1 items-center gap-2">
+                {/* 左侧（约 80%）：符号——每行最多 3 个，超出自动换行（仍在本组卡片内）。
+                    宽度显式写死为「实际列数 × 符号宽 + 间距」（最多 3 列），
+                    否则在自适应宽度的卡片里 flex-wrap 会被压成一列 */}
+                <div
+                  className="flex flex-wrap items-center gap-2"
+                  style={{
+                    width:
+                      Math.min(group.symbols.length, 3) * (cellSize + 8) +
+                      Math.max(0, Math.min(group.symbols.length, 3) - 1) * 8,
+                  }}
+                >
                   {group.symbols.map((sym) => {
                     const isSymSelected = selectedSymbolId === sym.id;
                     return (
@@ -1776,7 +2041,7 @@ export const PuzzleCanvas: React.FC<PuzzleCanvasProps> = ({
                       <button
                         type="button"
                         onClick={() => handleCycleDemo(-1)}
-                        className="cursor-pointer rounded p-0.5 text-slate-300 hover:text-white transition-colors"
+                        className="cursor-pointer rounded p-0.5 text-slate-300 hover:text-slate-100 transition-colors"
                       >
                         <ChevronLeft className="h-3.5 w-3.5" />
                       </button>
@@ -1800,7 +2065,7 @@ export const PuzzleCanvas: React.FC<PuzzleCanvasProps> = ({
                       <button
                         type="button"
                         onClick={() => handleCycleDemo(1)}
-                        className="cursor-pointer rounded p-0.5 text-slate-300 hover:text-white transition-colors"
+                        className="cursor-pointer rounded p-0.5 text-slate-300 hover:text-slate-100 transition-colors"
                       >
                         <ChevronRight className="h-3.5 w-3.5" />
                       </button>
@@ -1810,6 +2075,83 @@ export const PuzzleCanvas: React.FC<PuzzleCanvasProps> = ({
               </div>
             );
           })}
+        </div>
+      )}
+
+      {/* Outside Symbol Groups（题板外符号组 - 编辑模式：与做题模式同位于题板左侧，带增删控件） */}
+      {isEditMode && (
+        <div
+          ref={groupListRef}
+          className="absolute top-0 right-full mr-14 flex flex-col items-stretch gap-3"
+          style={{
+            // 每行 3 个符号 + 间距 + 卡片 p-2 内边距(16) + 边框(2) + 2px 余量（border-box 下边框会占宽）
+            width: 3 * (cellSize + 8) + 2 * 8 + 20,
+            transform: `scale(${groupScale})`,
+            transformOrigin: 'top right',
+          }}
+        >
+          {groups.map((group, gIdx) => (
+            <div key={group.id} className="rounded-2xl border border-slate-500/70 bg-slate-700/80 p-2">
+              {/* 组头：编号 + 删除整组 */}
+              <div className="mb-1.5 flex items-center justify-between gap-2 border-b border-slate-800/80 pb-1">
+                <span className="text-xs font-bold text-slate-300">{t('edGroupN', { n: gIdx + 1 })}</span>
+                <button
+                  onClick={() => handleDeleteGroup(group.id)}
+                  title={t('edDeleteGroup')}
+                  className="rounded p-0.5 text-slate-400 transition-colors hover:bg-red-500/20 hover:text-red-400"
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                </button>
+              </div>
+              {/* 组内符号（按当前工具配置添加；无数量上限） */}
+              <div className="flex flex-wrap items-center gap-2">
+                {group.symbols.map((sym) => (
+                  <div key={sym.id} className="relative">
+                    <div
+                      className={`flex items-center justify-center rounded-xl border border-slate-500 ${theme === 'light' ? 'bg-slate-800' : 'bg-slate-600/80'}`}
+                      style={{ width: cellSize + 8, height: cellSize + 8 }}
+                    >
+                      <svg width={cellSize} height={cellSize} viewBox={`0 0 ${cellSize} ${cellSize}`}>
+                        <PuzzleSymbol symbol={sym} cx={cellSize / 2} cy={cellSize / 2} size={cellSize} />
+                      </svg>
+                    </div>
+                    <button
+                      onClick={() => handleDeleteSymbol(sym.id)}
+                      title={t('edDeleteSymbol')}
+                      className="absolute -top-1.5 -right-1.5 flex h-4 w-4 items-center justify-center rounded-full bg-red-600 text-white shadow-xs hover:bg-red-500"
+                    >
+                      <X className="h-3 w-3" />
+                    </button>
+                  </div>
+                ))}
+                <button
+                  onClick={() => handleAddSymbolToGroup(group.id)}
+                  disabled={!isSymbolTool(selectedTool)}
+                  title={isSymbolTool(selectedTool) ? t('edAddSymbolToGroup') : t('edAddGroupHint')}
+                  className="flex items-center justify-center rounded-xl border border-dashed border-slate-500 text-slate-400 transition-colors hover:border-amber-400 hover:text-amber-300 disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:border-slate-500 disabled:hover:text-slate-400"
+                  style={{ width: cellSize + 8, height: cellSize + 8 }}
+                >
+                  <Plus className="h-5 w-5" />
+                </button>
+              </div>
+            </div>
+          ))}
+
+          {/* 新建符号组 */}
+          <button
+            onClick={handleCreateGroup}
+            disabled={!isSymbolTool(selectedTool)}
+            title={isSymbolTool(selectedTool) ? undefined : t('edAddGroupHint')}
+            className="flex items-center justify-center gap-1 rounded-2xl border border-dashed border-amber-500/50 bg-slate-900/70 px-3 py-2 text-xs font-semibold text-amber-300 transition-colors hover:border-amber-400 hover:bg-amber-500/10 disabled:cursor-not-allowed disabled:opacity-40"
+          >
+            <Plus className="h-3.5 w-3.5" />
+            {t('edAddGroup')}
+          </button>
+          {groups.length === 0 && (
+            <div className="rounded-2xl border border-dashed border-slate-600 bg-slate-900/40 p-3 text-center text-[11px] leading-relaxed text-slate-400">
+              {t('edGroupsEmpty')}
+            </div>
+          )}
         </div>
       )}
 
@@ -1840,92 +2182,6 @@ export const PuzzleCanvas: React.FC<PuzzleCanvasProps> = ({
         </div>
       )}
       </div>
-
-
-      {/* Edit Mode: Symbol Groups Configuration */}
-      {isEditMode && (
-        <div className="mt-4 flex flex-col items-center gap-3 w-full max-w-3xl">
-          <div className="flex items-center justify-between w-full px-1">
-            <span className="text-xs font-semibold text-slate-400 flex items-center gap-1.5">
-              <Layers className="h-4 w-4 text-amber-400" />
-              <span>题板外符号组（判定加分时将同组符号同时放入题板）</span>
-            </span>
-            <button
-              onClick={handleCreateGroup}
-              className="flex items-center gap-1 rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-1.5 text-xs font-semibold text-amber-300 hover:bg-amber-500/20 transition-colors shadow-xs"
-            >
-              <Plus className="h-3.5 w-3.5" />
-              <span>新建符号组</span>
-            </button>
-          </div>
-
-          {groups.length === 0 ? (
-            <div className="flex flex-col items-center justify-center p-5 border border-dashed border-slate-800 rounded-2xl w-full text-center text-xs text-slate-500 bg-slate-900/30">
-              <span>当前暂无题板外符号。在上方工具栏中选择符号后，点击右上角「新建符号组」即可添加！</span>
-            </div>
-          ) : (
-            <div className="flex flex-wrap items-stretch justify-center gap-3 w-full">
-              {groups.map((group, gIdx) => (
-                <div
-                  key={group.id}
-                  className="relative rounded-2xl border border-slate-500/70 bg-slate-700/80 p-2 flex flex-col gap-2 min-w-[150px]"
-                >
-                  {/* Group Card Header */}
-                  <div className="flex items-center justify-between gap-2 border-b border-slate-800/80 pb-1.5">
-                    <span className="text-xs font-bold text-slate-300">
-                      组 {gIdx + 1}
-                      <span className="text-[10px] text-slate-500 font-normal ml-1">
-                        ({group.symbols.length}/3)
-                      </span>
-                    </span>
-                    <button
-                      onClick={() => handleDeleteGroup(group.id)}
-                      className="text-slate-500 hover:text-red-400 transition-colors p-0.5 rounded hover:bg-red-950/40"
-                    >
-                      <Trash2 className="h-3.5 w-3.5" />
-                    </button>
-                  </div>
-
-                  {/* Symbols row inside Group */}
-                  <div className="flex items-center gap-2">
-                    {group.symbols.map((sym) => (
-                      <div key={sym.id} className="relative group">
-                        <div
-                          className="flex items-center justify-center rounded-xl bg-slate-600/80 border border-slate-500"
-                          style={{ width: cellSize + 8, height: cellSize + 8 }}
-                        >
-                          <svg width={cellSize} height={cellSize} viewBox={`0 0 ${cellSize} ${cellSize}`}>
-                            <PuzzleSymbol symbol={sym} cx={cellSize / 2} cy={cellSize / 2} size={cellSize} />
-                          </svg>
-                        </div>
-                        {/* Remove single symbol */}
-                        <button
-                          onClick={() => handleDeleteSymbol(sym.id)}
-                          className="absolute -top-1.5 -right-1.5 hidden group-hover:flex h-4 w-4 items-center justify-center rounded-full bg-red-600 text-white hover:bg-red-500 shadow-xs"
-                        >
-                          <X className="h-3 w-3" />
-                        </button>
-                      </div>
-                    ))}
-
-                    {/* Add to group slot (if < 3 symbols) */}
-                    {group.symbols.length < 3 && (
-                      <button
-                        onClick={() => handleAddSymbolToGroup(group.id)}
-                        className="flex items-center justify-center rounded-xl border border-dashed border-slate-700 hover:border-amber-400 hover:text-amber-400 text-slate-500 transition-colors group"
-                        style={{ width: cellSize + 8, height: cellSize + 8 }}
-                      >
-                        <Plus className="h-5 w-5 group-hover:scale-110 transition-transform" />
-                      </button>
-                    )}
-                  </div>
-                </div>
-              ))}
-            </div>
-          )}
-        </div>
-      )}
-
     </div>
   );
 };

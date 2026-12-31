@@ -10,13 +10,13 @@ export interface Point {
 
 export type ExitDirection = 'up' | 'down' | 'left' | 'right';
 
-export interface EndPoint {
+interface EndPoint {
   r: number;
   c: number;
   dir: ExitDirection;
 }
 
-export type ColorType = 'black' | 'white' | 'orange' | 'magenta' | 'cyan' | 'green' | 'yellow';
+export type ColorType = 'black' | 'white' | 'orange' | 'magenta' | 'cyan' | 'green' | 'yellow' | 'blue';
 
 export type SymbolType =
   | 'square'

@@ -47,7 +47,7 @@ export function getSymmetricPath(
 // Bottom: (r+1, c) - (r+1, c+1)
 // Left: (r, c) - (r+1, c)
 // Right: (r, c+1) - (r+1, c+1)
-export function getCellBoundingEdges(r: number, c: number): string[] {
+function getCellBoundingEdges(r: number, c: number): string[] {
   return [
     edgeKey({ r, c }, { r, c: c + 1 }),
     edgeKey({ r: r + 1, c }, { r: r + 1, c: c + 1 }),

@@ -1549,7 +1549,7 @@ const RAW_PRESET_PUZZLES: PuzzleSeed[] = [
         id: 'out-1794421367447-koli',
         groupId: 'group-1794421363575',
         type: 'polyomino',
-        color: 'cyan',
+        color: 'blue',
         shape: [
           [false, false, false, false],
           [false, true, false, false],
@@ -1613,7 +1613,7 @@ const RAW_PRESET_PUZZLES: PuzzleSeed[] = [
         id: 'out-1794424524147-f1ff',
         groupId: 'group-1794424519452',
         type: 'polyomino',
-        color: 'cyan',
+        color: 'blue',
         shape: [
           [true, false, false, false],
           [true, false, false, false],
